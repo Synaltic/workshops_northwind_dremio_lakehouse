@@ -1,0 +1,163 @@
+dataContractSpecification: 1.1.0
+id: "urn:northwind:silver:obt-sales"
+
+info:
+  title: One Big Table — Sales Analysis
+  version: 1.0.0
+  owner: "data_platform_team"
+  description: "Vue dénormalisée construite depuis fact_orders + toutes les dimensions"
+  contact:
+    name: "Data Engineering Team"
+    email: "data-eng@northwind.com"
+
+terms:
+  usage: |
+    Vue centrale pour toutes les analyses de ventes.
+    Construite depuis fact_orders avec jointures vers toutes les dimensions.
+    Utiliser cette vue comme source unique pour créer les métriques Gold.
+    Grain: une ligne = une ligne de commande (order_detail).
+  limitations: |
+    - Données historiques uniquement (pas de temps réel)
+    - Marges calculées avec estimation (60% du prix = coût)
+    - Reflection activée : résultats en cache selon politique de rafraîchissement
+  upstream:
+    - Silver.fact_orders
+    - Silver.dim_customer
+    - Silver.dim_product
+    - Silver.dim_employee
+    - Silver.dim_supplier
+    - Silver.dim_shipper
+    - Silver.dim_ship_info
+    - Silver.dim_date
+
+servers:
+  production:
+    type: dremio_vds
+    space: Silver
+    path: "Silver.obt_sales"
+    reflections:
+      - name: obt_sales_agg_reflection
+        type: aggregation
+        refresh: "every 1 hour"
+      - name: obt_sales_raw_reflection
+        type: raw
+        refresh: "every 4 hours"
+
+models:
+  obt_sales:
+    type: view
+    description: "Vue dénormalisée ~80 colonnes pour analyse ventes Northwind"
+
+    fields:
+      order_key:
+        type: bigint
+        description: "Clé unique de la ligne de commande"
+        primaryKey: true
+        required: true
+
+      order_id:
+        type: integer
+        description: "Identifiant de la commande"
+        required: true
+
+      order_date:
+        type: date
+        description: "Date de la commande"
+
+      order_year:
+        type: integer
+        description: "Année de la commande"
+
+      order_month:
+        type: integer
+        description: "Mois de la commande (1-12)"
+
+      customer_id:
+        type: varchar
+        description: "Identifiant client opérationnel"
+
+      customer_company:
+        type: varchar
+        description: "Nom de l'entreprise cliente"
+
+      customer_country:
+        type: varchar
+        description: "Pays du client"
+
+      product_name:
+        type: varchar
+        description: "Nom du produit"
+
+      category_name:
+        type: varchar
+        description: "Catégorie du produit"
+
+      quantity_ordered:
+        type: integer
+        description: "Quantité commandée"
+        required: true
+
+      net_amount:
+        type: decimal
+        description: "Montant net (après remise)"
+        required: true
+        quality:
+          - type: sql
+            description: "Le montant net doit être non-négatif"
+            query: "SELECT COUNT(*) FROM Silver.obt_sales WHERE net_amount < 0"
+            mustBe: 0
+
+      delivery_status:
+        type: varchar
+        description: "Statut de livraison : On Time / Late / Not Shipped"
+
+      profit_margin_pct:
+        type: decimal
+        description: "Marge bénéficiaire estimée en %"
+
+      discount_bucket:
+        type: varchar
+        description: "Tranche de remise : No Discount / Small / Medium / Large"
+
+quality:
+  - name: "row_count_consistency"
+    type: sql
+    description: "L'OBT doit avoir le même nombre de lignes que fact_orders"
+    query: |
+      SELECT ABS(
+        (SELECT COUNT(*) FROM Silver.obt_sales) -
+        (SELECT COUNT(*) FROM Silver.fact_orders)
+      )
+    mustBe: 0
+
+  - name: "order_completeness"
+    type: sql
+    description: "Aucun order_key NULL"
+    query: "SELECT COUNT(*) FROM Silver.obt_sales WHERE order_key IS NULL"
+    mustBe: 0
+
+  - name: "net_amount_positive"
+    type: sql
+    description: "Tous les montants nets >= 0"
+    query: "SELECT COUNT(*) FROM Silver.obt_sales WHERE net_amount < 0"
+    mustBe: 0
+
+servicelevels:
+  frequency:
+    description: "Reflection agrégée rafraîchie toutes les heures"
+    type: batch
+    cron: "0 * * * *"
+
+  availability:
+    description: "Disponibilité 24/7 via Dremio"
+    percentage: 99.5
+
+  latency:
+    description: "Latence de requête agrégée avec Reflection activée"
+    threshold: "500ms"
+
+tags:
+  - obt
+  - sales
+  - core
+  - reflected

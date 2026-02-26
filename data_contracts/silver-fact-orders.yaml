@@ -1,0 +1,132 @@
+dataContractSpecification: 1.1.0
+id: "urn:northwind:silver:fact-orders"
+
+info:
+  title: Orders Fact Table
+  version: 1.0.0
+  owner: "data_platform_team"
+  description: "Table de faits des commandes (grain: ligne de commande)"
+  contact:
+    name: "Data Engineering Team"
+    email: "data-eng@northwind.com"
+
+terms:
+  usage: |
+    Table de faits centrale du modèle en étoile.
+    Utilisée pour construire l'OBT et potentiellement d'autres vues.
+    Grain: une ligne = une ligne de commande (order_detail).
+  limitations: |
+    - Données historiques uniquement
+    - Marges calculées avec estimation (60% du prix = coût)
+    - Clés étrangères utilisent -1 pour valeurs manquantes
+
+servers:
+  production:
+    type: dremio_vds
+    space: Silver
+    path: "Silver.fact_orders"
+
+models:
+  fact_orders:
+    type: view
+    description: "Table de faits des commandes Northwind"
+
+    fields:
+      order_key:
+        type: bigint
+        description: "Clé de substitution unique (ROW_NUMBER)"
+        primaryKey: true
+        required: true
+
+      order_id:
+        type: integer
+        description: "Identifiant opérationnel de la commande"
+        required: true
+
+      customer_key:
+        type: bigint
+        description: "Clé étrangère vers Silver.dim_customer (-1 si absent)"
+        required: true
+        references: Silver.dim_customer.customer_key
+
+      product_key:
+        type: bigint
+        description: "Clé étrangère vers Silver.dim_product (-1 si absent)"
+        required: true
+        references: Silver.dim_product.product_key
+
+      employee_key:
+        type: bigint
+        description: "Clé étrangère vers Silver.dim_employee (-1 si absent)"
+        references: Silver.dim_employee.employee_key
+
+      supplier_key:
+        type: bigint
+        description: "Clé étrangère vers Silver.dim_supplier (-1 si absent)"
+        references: Silver.dim_supplier.supplier_key
+
+      shipper_key:
+        type: bigint
+        description: "Clé étrangère vers Silver.dim_shipper (-1 si absent)"
+        references: Silver.dim_shipper.shipper_key
+
+      order_date_key:
+        type: integer
+        description: "Date de commande au format YYYYMMDD (-1 si absent)"
+
+      quantity_ordered:
+        type: integer
+        description: "Quantité commandée"
+        required: true
+        quality:
+          - type: sql
+            description: "La quantité doit être positive"
+            query: "SELECT COUNT(*) FROM Silver.fact_orders WHERE quantity_ordered <= 0"
+            mustBe: 0
+
+      net_amount:
+        type: decimal
+        description: "Montant net (prix * quantité * (1 - remise))"
+        required: true
+        quality:
+          - type: sql
+            description: "Le montant net doit être non-négatif"
+            query: "SELECT COUNT(*) FROM Silver.fact_orders WHERE net_amount < 0"
+            mustBe: 0
+
+      profit_margin_pct:
+        type: decimal
+        description: "Marge bénéficiaire estimée en %"
+
+quality:
+  - name: "row_count"
+    type: sql
+    description: "2155 lignes attendues (= nessie.bronze.order_details)"
+    query: "SELECT COUNT(*) FROM Silver.fact_orders"
+    mustBe: 2155
+
+  - name: "referential_integrity_customer"
+    type: sql
+    description: "Toutes les customer_key doivent exister dans dim_customer"
+    query: |
+      SELECT COUNT(*)
+      FROM Silver.fact_orders f
+      LEFT JOIN Silver.dim_customer d ON f.customer_key = d.customer_key
+      WHERE f.customer_key != -1 AND d.customer_key IS NULL
+    mustBe: 0
+
+  - name: "referential_integrity_product"
+    type: sql
+    description: "Toutes les product_key doivent exister dans dim_product"
+    query: |
+      SELECT COUNT(*)
+      FROM Silver.fact_orders f
+      LEFT JOIN Silver.dim_product d ON f.product_key = d.product_key
+      WHERE f.product_key != -1 AND d.product_key IS NULL
+    mustBe: 0
+
+servicelevels:
+  frequency:
+    description: "Mise à jour quotidienne à 6h"
+    type: batch
+    cron: "0 6 * * *"

@@ -1,0 +1,129 @@
+dataContractSpecification: 1.1.0
+id: "urn:northwind:bronze:northwind"
+
+info:
+  title: Bronze Northwind — Tables Iceberg
+  version: 1.0.0
+  owner: "data_platform_team"
+  description: |
+    Réplique 1:1 des tables PostgreSQL Northwind en tables Iceberg physiques
+    stockées dans MinIO via le catalogue Nessie.
+    Aucune transformation appliquée — données brutes uniquement.
+  contact:
+    name: "Data Engineering Team"
+    email: "data-eng@northwind.com"
+
+terms:
+  usage: |
+    Couche Bronze en lecture seule.
+    Utiliser ces tables comme source unique pour la couche Silver.
+    Ne pas modifier ces tables directement.
+  limitations: |
+    - Données historiques Northwind (1996-1998)
+    - Rafraîchissement manuel via 01_load_bronze.sql (CTAS complet)
+    - Pas de CDC — rechargement complet à chaque exécution
+
+servers:
+  production:
+    type: iceberg
+    catalog: nessie
+    namespace: bronze
+    host: "http://nessie:19120/api/v2"
+    storage: "s3a://dremio-lakehouse/bronze"
+
+models:
+  customers:
+    description: "Clients Northwind (93 lignes)"
+    fields:
+      customer_id:
+        type: varchar
+        primaryKey: true
+        required: true
+      company_name:
+        type: varchar
+        required: true
+      country:
+        type: varchar
+
+  orders:
+    description: "Commandes (830 lignes)"
+    fields:
+      order_id:
+        type: integer
+        primaryKey: true
+        required: true
+      customer_id:
+        type: varchar
+        required: true
+      employee_id:
+        type: integer
+      order_date:
+        type: date
+        required: true
+
+  order_details:
+    description: "Lignes de commande (2155 lignes)"
+    fields:
+      order_id:
+        type: integer
+        primaryKey: true
+        required: true
+      product_id:
+        type: integer
+        primaryKey: true
+        required: true
+      unit_price:
+        type: decimal
+        required: true
+      quantity:
+        type: integer
+        required: true
+      discount:
+        type: decimal
+
+  products:
+    description: "Produits (77 lignes)"
+    fields:
+      product_id:
+        type: integer
+        primaryKey: true
+        required: true
+      product_name:
+        type: varchar
+        required: true
+      supplier_id:
+        type: integer
+      category_id:
+        type: integer
+      unit_price:
+        type: decimal
+
+quality:
+  - name: "customers_row_count"
+    type: sql
+    description: "93 clients attendus"
+    query: "SELECT COUNT(*) FROM nessie.bronze.customers"
+    mustBe: 93
+
+  - name: "orders_row_count"
+    type: sql
+    description: "830 commandes attendues"
+    query: "SELECT COUNT(*) FROM nessie.bronze.orders"
+    mustBe: 830
+
+  - name: "order_details_row_count"
+    type: sql
+    description: "2155 lignes de commande attendues"
+    query: "SELECT COUNT(*) FROM nessie.bronze.order_details"
+    mustBe: 2155
+
+  - name: "no_null_order_date"
+    type: sql
+    description: "Aucune commande sans date"
+    query: "SELECT COUNT(*) FROM nessie.bronze.orders WHERE order_date IS NULL"
+    mustBe: 0
+
+servicelevels:
+  frequency:
+    description: "Rechargement complet sur demande (pas de planification automatique)"
+    type: manual

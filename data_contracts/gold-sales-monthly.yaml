@@ -1,0 +1,108 @@
+dataContractSpecification: 1.1.0
+id: "urn:northwind:gold:sales-monthly"
+
+info:
+  title: Sales Monthly Summary
+  version: 1.0.0
+  owner: "finance_team"
+  description: "KPIs mensuels pour le reporting CFO et dashboards exécutifs"
+  contact:
+    name: "Finance & Analytics Team"
+    email: "finance@northwind.com"
+
+terms:
+  usage: "Vue agrégée pour dashboards exécutifs et reporting mensuel"
+  upstream:
+    - Silver.obt_sales
+
+servers:
+  production:
+    type: dremio_vds
+    space: Gold
+    path: "Gold.sales_monthly_summary"
+
+models:
+  sales_monthly_summary:
+    type: view
+    description: "Agrégation mensuelle des ventes Northwind"
+
+    fields:
+      order_year:
+        type: integer
+        description: "Année de la période"
+        required: true
+        primaryKey: true
+
+      order_month:
+        type: integer
+        description: "Mois de la période (1-12)"
+        required: true
+        primaryKey: true
+
+      order_quarter:
+        type: integer
+        description: "Trimestre (1-4)"
+        required: true
+
+      month_label:
+        type: varchar
+        description: "Label lisible du mois (ex: Jan 1997)"
+
+      total_orders:
+        type: integer
+        description: "Nombre de commandes distinctes"
+
+      net_revenue:
+        type: decimal
+        description: "Revenu net total du mois"
+        required: true
+        quality:
+          - type: sql
+            description: "Le revenu mensuel doit être positif"
+            query: "SELECT COUNT(*) FROM Gold.sales_monthly_summary WHERE net_revenue < 0"
+            mustBe: 0
+
+      estimated_profit:
+        type: decimal
+        description: "Profit estimé du mois"
+
+      avg_order_value:
+        type: decimal
+        description: "Valeur moyenne d'une commande"
+
+      unique_customers:
+        type: integer
+        description: "Nombre de clients uniques actifs le mois"
+
+quality:
+  - name: "no_negative_revenue"
+    type: sql
+    description: "Aucun mois avec revenu négatif"
+    query: "SELECT COUNT(*) FROM Gold.sales_monthly_summary WHERE net_revenue < 0"
+    mustBe: 0
+
+  - name: "sum_consistency"
+    type: sql
+    description: "La somme mensuelle doit égaler le total de l'OBT"
+    query: |
+      SELECT ABS(
+        (SELECT SUM(net_revenue) FROM Gold.sales_monthly_summary) -
+        (SELECT SUM(net_amount)  FROM Silver.obt_sales)
+      ) < 0.01
+    mustBe: 1
+
+servicelevels:
+  frequency:
+    description: "Mise à jour quotidienne à 8h"
+    type: batch
+    cron: "0 8 * * *"
+
+  availability:
+    description: "Disponibilité pendant les heures de bureau"
+    percentage: 99.0
+
+tags:
+  - gold
+  - finance
+  - monthly
+  - kpi
